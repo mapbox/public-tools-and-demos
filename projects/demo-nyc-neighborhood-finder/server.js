@@ -9,8 +9,8 @@ import {
   convertToModelMessages,
   stepCountIs
 } from 'ai'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { Client } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { z } from 'zod'
 
 const app = express()
@@ -30,7 +30,7 @@ await mcpClient.connect(
     env: {
       ...process.env,
       MAPBOX_ACCESS_TOKEN:
-        process.env.VITE_YOUR_MAPBOX_ACCESS_TOKEN
+        process.env.YOUR_MAPBOX_ACCESS_TOKEN
     }
   })
 )
@@ -47,7 +47,7 @@ const mapboxTools = Object.fromEntries(
     t.name,
     dynamicTool({
       description: t.description ?? '',
-      parameters: jsonSchema(t.inputSchema),
+      inputSchema: jsonSchema(t.inputSchema),
       execute: async (args) => {
         const result = await mcpClient.callTool({
           name: t.name,
@@ -100,7 +100,7 @@ const tools = {
   show_neighborhoods: tool({
     description:
       'Display recommended neighborhoods on the map as highlighted regions with info cards in the chat. This is the ONLY way recommendations become visible to the user — call it every time your response names specific neighborhoods, with the full, non-empty list.',
-    parameters: z.object({
+    inputSchema: z.object({
       neighborhoods: z
         .array(neighborhoodShape)
         .describe('Your recommended neighborhoods. Must not be empty.')

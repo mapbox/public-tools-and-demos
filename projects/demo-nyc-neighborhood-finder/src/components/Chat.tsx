@@ -61,6 +61,54 @@ function formatToolCall(name: string, rawInput: unknown): string {
   }
 }
 
+const SHOW_NEIGHBORHOODS_PART = 'tool-show_neighborhoods'
+
+// show_neighborhoods is a static tool (tool-show_neighborhoods part); the Mapbox
+// MCP tools are dynamic (dynamic-tool parts). Both get a line in the status log.
+function isStatusPart(p: UIMessage['parts'][number]) {
+  return (p.type === 'dynamic-tool' && p.toolName !== 'show_neighborhoods') || p.type === SHOW_NEIGHBORHOODS_PART
+}
+
+type MessagePart = UIMessage['parts'][number]
+
+type Segment =
+  | { kind: 'text'; key: string; text: string }
+  | { kind: 'status'; key: string; parts: MessagePart[] }
+
+// Walk the parts in stream order so text and tool activity interleave the way
+// they happened. Consecutive status parts share one status-log block.
+function toSegments(parts: MessagePart[]): Segment[] {
+  const segments: Segment[] = []
+  parts.forEach((p, idx) => {
+    if (p.type === 'text') {
+      if (p.text) segments.push({ kind: 'text', key: `text-${idx}`, text: p.text })
+    } else if (isStatusPart(p)) {
+      const last = segments.at(-1)
+      if (last?.kind === 'status') last.parts.push(p)
+      else segments.push({ kind: 'status', key: `status-${idx}`, parts: [p] })
+    }
+  })
+  return segments
+}
+
+function statusLabel(part: MessagePart): string | null {
+  if (part.type === 'dynamic-tool') return formatToolCall(part.toolName, part.input)
+  if (part.type === SHOW_NEIGHBORHOODS_PART) {
+    return part.state === 'output-available' ? 'Added recommendations to the map' : 'Preparing recommendations…'
+  }
+  return null
+}
+
+function ThinkingDots() {
+  return (
+    <div className="chat-thinking">
+      <span className="chat-thinking-dot" />
+      <span className="chat-thinking-dot" />
+      <span className="chat-thinking-dot" />
+    </div>
+  )
+}
+
 type ChatProps = {
   messages: UIMessage[]
   neighborhoodsByMessageId: Map<string, RecommendedNeighborhood[]>
@@ -86,9 +134,33 @@ export default function Chat({
 }: ChatProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const stickToBottomRef = useRef(true)
+
+  // Runs when the user scrolls: are they near the bottom?
+  const handleScroll = () => {
+    const el = scrollRef.current
+    if (!el) return
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (distanceFromBottom < 10) stickToBottomRef.current = true
+  }
+
+  // Scrolling up with a wheel or trackpad: stop following right away
+  const handleWheel = (e: React.WheelEvent) => {
+    if (e.deltaY < 0) stickToBottomRef.current = false
+  }
+
+  // Touch drag on mobile: stop following, handleScroll turns it back on at the bottom
+  const handleTouchMove = () => {
+    stickToBottomRef.current = false
+  }
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const el = scrollRef.current
+    if (!el) return
+    if (stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight   // jump straight to the bottom, no animation
+    }
   }, [messages])
 
   useEffect(() => {
@@ -112,7 +184,12 @@ export default function Chat({
         <h1>NYC Neighborhood Finder</h1>
       </div>
 
-      <div className="chat-messages">
+      <div 
+        className="chat-messages" 
+        ref={scrollRef} 
+        onScroll={handleScroll}
+        onWheel={handleWheel}
+        onTouchMove={handleTouchMove}>
         {messages.length === 0 && (
           <div className="chat-empty">
             <p>Describe the vibe or requirements you're looking for in a neighborhood and I'll help you find the right fit.</p>
@@ -121,8 +198,9 @@ export default function Chat({
 
         {messages.map((msg, i) => {
           const textPart = msg.parts.find(p => p.type === 'text')
-          const toolParts = msg.parts.filter(p => p.type === 'dynamic-tool' && p.toolName !== 'show_neighborhoods')
+          const segments = msg.role === 'user' ? [] : toSegments(msg.parts)
           const isLastMessage = i === messages.length - 1
+          console.log("messages", messages)
 
           return (
             <div key={msg.id} className={`chat-message chat-message--${msg.role}`}>
@@ -132,34 +210,29 @@ export default function Chat({
                 </div>
               ) : (
                 <div className="chat-bubble chat-bubble--assistant">
-                  {/* Tool call status log */}
-                  {toolParts.length > 0 && (
-                    <div className="chat-status-log">
-                      {toolParts.map(part => {
-                        if (part.type !== 'dynamic-tool') return null
-                        const isActive = part.state !== 'output-available' && isLoading && isLastMessage
-                        return (
-                          <div key={part.toolCallId} className={`chat-status-entry ${isActive ? 'chat-status-entry--active' : 'chat-status-entry--done'}`}>
-                            {isActive ? <span className="chat-status-spinner" /> : <span className="chat-status-check">✓</span>}
-                            <span>{formatToolCall(part.toolName, part.input)}</span>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
                   {/* Thinking dots */}
-                  {isLoading && isLastMessage && !textPart && toolParts.length === 0 && (
-                    <div className="chat-thinking">
-                      <span className="chat-thinking-dot" />
-                      <span className="chat-thinking-dot" />
-                      <span className="chat-thinking-dot" />
-                    </div>
-                  )}
-                  {/* Message text */}
-                  {textPart?.type === 'text' && textPart.text && (
-                    <div className="chat-markdown">
-                      <Markdown>{textPart.text}</Markdown>
-                    </div>
+                  {isLoading && isLastMessage && segments.length === 0 && <ThinkingDots />}
+                  {/* Text and tool status, in the order they streamed */}
+                  {segments.map(seg =>
+                    seg.kind === 'text' ? (
+                      <div key={seg.key} className="chat-markdown">
+                        <Markdown>{seg.text}</Markdown>
+                      </div>
+                    ) : (
+                      <div key={seg.key} className="chat-status-log">
+                        {seg.parts.map(part => {
+                          const label = statusLabel(part)
+                          if (label === null || !('toolCallId' in part)) return null
+                          const isActive = part.state !== 'output-available' && isLoading && isLastMessage
+                          return (
+                            <div key={part.toolCallId} className={`chat-status-entry ${isActive ? 'chat-status-entry--active' : 'chat-status-entry--done'}`}>
+                              {isActive ? <span className="chat-status-spinner" /> : <span className="chat-status-check">✓</span>}
+                              <span>{label}</span>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )
                   )}
                   {/* Neighborhood cards */}
                   {neighborhoodsByMessageId.has(msg.id) && (
@@ -180,6 +253,14 @@ export default function Chat({
             </div>
           )
         })}
+        {/* Waiting for the first chunk: no assistant message exists yet to hold the dots */}
+        {isLoading && messages.at(-1)?.role === 'user' && (
+          <div className="chat-message chat-message--assistant">
+            <div className="chat-bubble chat-bubble--assistant">
+              <ThinkingDots />
+            </div>
+          </div>
+        )}
         <div ref={messagesEndRef} />
       </div>
 

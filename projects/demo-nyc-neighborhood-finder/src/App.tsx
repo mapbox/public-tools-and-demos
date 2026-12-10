@@ -23,9 +23,7 @@ function App() {
     features: neighborhoodFeatures,
     getBounds
   } = useNeighborhoodData()
-  const { messages, sendMessage, status, error, clearError } = useChat({
-    api: '/api/chat'
-  })
+  const { messages, sendMessage, status, error, clearError } = useChat({ experimental_throttle: 50 })
   const isLoading = status === 'submitted' || status === 'streaming'
 
   const handleSubmit = (e: React.FormEvent) => {
