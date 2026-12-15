@@ -6,7 +6,7 @@ import NeighborhoodProfile from './components/NeighborhoodProfile'
 import Toast from './components/Toast'
 import { useNeighborhoodData } from './hooks/useNeighborhoodData'
 import { NEIGHBORHOOD_COLORS } from './types'
-import type { RecommendedNeighborhood } from './types'
+import type { RecommendedNeighborhood, RouteLine } from './types'
 import './App.css'
 
 function App() {
@@ -128,6 +128,46 @@ function App() {
     }
   }, [messages, neighborhoodIndex])
 
+
+  // Memoize routes
+  const routes = useMemo<RouteLine[]>(() => {
+
+      // 1. The most recent assistant message that called directions_tool
+      const last = messages.findLast(
+        (msg) =>
+          msg.role === 'assistant' &&
+          msg.parts.some((p) => p.type === 'dynamic-tool' && p.toolName === 'directions_tool')
+      )
+      if (!last) return []
+
+      // 2. Turn each finished directions call in that message into a RouteLine
+      const routes: RouteLine[] = []
+      for (const part of last.parts) {
+        if (part.type !== 'dynamic-tool') continue
+        if (part.toolName !== 'directions_tool') continue
+        if (part.state !== 'output-available') continue   // skip running or failed calls
+
+        // Dynamic tool parts are untyped (unknown), so describe the shape we expect
+        const input = part.input as { routing_profile?: string }
+        const output = part.output as {
+          routes?: { geometry?: GeoJSON.LineString; duration: number; distance: number }[]
+        }
+
+        const route = output?.routes?.[0]       // Directions returns its best route first
+        if (!route?.geometry) continue           // error, or oversized response with no line
+
+        routes.push({
+          id: part.toolCallId,
+          profile: input?.routing_profile ?? 'mapbox/driving-traffic',
+          geometry: route.geometry,
+          duration: route.duration,
+          distance: route.distance
+        })
+      }
+      return routes
+
+  }, [messages])
+
   // Only fit bounds to the most-recently-recommended set
   const boundsToFit = useMemo(() => {
     const last = [...messages]
@@ -188,6 +228,7 @@ function App() {
         boundsToFit={boundsToFit}
         geojsonFeatures={neighborhoodFeatures}
         onNeighborhoodClick={handleMapNeighborhoodClick}
+        routes={routes}
       />
       {profileNeighborhood && (
         <NeighborhoodProfile

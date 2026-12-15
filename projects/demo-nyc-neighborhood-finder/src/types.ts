@@ -30,3 +30,11 @@ export type NeighborhoodFeatureProps = {
   color: number
   kind: string
 }
+
+export type RouteLine = {
+  id: string                  // toolCallId, a stable key
+  profile: string             // e.g. 'mapbox/cycling', for picking a color
+  geometry: GeoJSON.LineString
+  duration: number            // seconds
+  distance: number            // meters
+}

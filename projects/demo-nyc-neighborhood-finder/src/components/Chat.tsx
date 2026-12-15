@@ -200,7 +200,6 @@ export default function Chat({
           const textPart = msg.parts.find(p => p.type === 'text')
           const segments = msg.role === 'user' ? [] : toSegments(msg.parts)
           const isLastMessage = i === messages.length - 1
-          console.log("messages", messages)
 
           return (
             <div key={msg.id} className={`chat-message chat-message--${msg.role}`}>
