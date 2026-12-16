@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import type { RecommendedNeighborhood, RouteLine } from '../types'
+import { ROUTE_COLORS } from '../types'
 import './MapView.css'
 
 /** Compute centroid of a GeoJSON Polygon or MultiPolygon */
@@ -42,8 +43,6 @@ export default function MapView({ recommendedNeighborhoods, hoveredNeighborhood,
   const mapRef = useRef<mapboxgl.Map | null>(null)
   const mapLoadedRef = useRef(false)
   const markersRef = useRef<mapboxgl.Marker[]>([])
-
-  console.log("routes", routes)
 
   // Initialize map once
   useEffect(() => {
@@ -161,31 +160,48 @@ export default function MapView({ recommendedNeighborhoods, hoveredNeighborhood,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-width': 4,
-          'line-color': [
-            'match', ['get', 'profile'],
-            'mapbox/cycling', '#2e9e4f',
-            'mapbox/walking', '#8b5cf6',
-            '#2563eb' // driving / driving-traffic
-          ]
+          'line-color':  ['match', ['get', 'profile'], ...Object.entries(ROUTE_COLORS).flat(), '#2563eb']
         }
       })
 
-      // Routes labels
       map.addLayer({
-        id: 'routes-label',
-        type: 'symbol',
+        id: 'routes-endpoints',
+        type: 'circle',
         source: 'routes',
-        layout: {
-          'symbol-placement': 'line-center',
-          'text-field': [
-            'concat',
-            ['to-string', ['round', ['/', ['get', 'duration'], 60]]], ' min · ',
-            ['number-format', ['/', ['get', 'distance'], 1609.34], { 'max-fraction-digits': 1 }], ' mi'
-          ],
-          'text-size': 13
-        },
-        paint: { 'text-halo-color': '#fff', 'text-halo-width': 2 }
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-radius': 6,
+          'circle-color': '#fff',
+          'circle-stroke-width': 3,
+          'circle-stroke-color': ['match', ['get', 'profile'], ...Object.entries(ROUTE_COLORS).flat(), '#2563eb']
+        }
       })
+
+  
+
+      // // Routes labels
+      // map.addLayer({
+      //   id: 'routes-label',
+      //   type: 'symbol',
+      //   source: 'routes',
+      //   layout: {
+        
+      //     'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+      //     'text-field': [
+      //       'concat',
+      //       ['to-string', ['round', ['/', ['get', 'duration'], 60]]], ' min · ',
+      //       ['number-format', ['/', ['get', 'distance'], 1609.34], { 'max-fraction-digits': 1 }], ' mi'
+      //     ],
+      //     'symbol-placement': 'line',
+      //     'text-allow-overlap': true,
+      //     'text-ignore-placement': true,
+      //       'text-size': ['interpolate', ['linear'], ['zoom'], 10, 9, 14, 13],
+      //   },
+      //   paint: { 
+      //     'text-color': '#1e293b',
+      //     'text-halo-color': '#fff',
+      //     'text-halo-width': 1.5}
+      // })
 
       // Click recommended neighborhoods on map
       map.on('click', 'neighborhoods-recommended', (e) => {
@@ -292,10 +308,26 @@ export default function MapView({ recommendedNeighborhoods, hoveredNeighborhood,
   // Add routes as a source including an empty routes value - which means nothing is rendered on the map
   useEffect(() => {
     const source = mapRef.current?.getSource('routes') as mapboxgl.GeoJSONSource | undefined
+
+    const first = routes[0]
+    const endpoints = first ? 
+      [
+        { type: 'Feature', geometry: { type: 'Point', coordinates: first.geometry.coordinates[0] }, properties: { end: 'origin' } },
+         { type: 'Feature', geometry: { type: 'Point', coordinates: first.geometry.coordinates.at(-1)! }, properties: { end: 'destination' } }
+      ] : []
+
     source?.setData({
       type: 'FeatureCollection',
-      features: routes.map((r) => ({ type: 'Feature', geometry: r.geometry, properties: { profile: r.profile } }))
+      features: [
+        ...routes.map((r) => ({ type: 'Feature', geometry: r.geometry, properties: { 
+          profile: r.profile,
+          duration: r.duration,
+          distance: r.distance 
+        }})),
+        ...endpoints
+      ]
     })
+
   }, [routes])
 
   if (!MAPBOX_TOKEN) {

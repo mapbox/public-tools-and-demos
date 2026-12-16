@@ -9,6 +9,13 @@ export const NEIGHBORHOOD_COLORS = [
   '#ca8a04', // amber
 ]
 
+export const ROUTE_COLORS: Record<string, string> = {
+  'mapbox/driving-traffic': '#2563eb',
+  'mapbox/driving': '#2563eb',
+  'mapbox/cycling': '#2e9e4f',
+  'mapbox/walking': '#8b5cf6'
+}
+
 export type RecommendedNeighborhood = {
   name: string
   borough: string
