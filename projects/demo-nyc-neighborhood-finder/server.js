@@ -9,8 +9,8 @@ import {
   convertToModelMessages,
   stepCountIs
 } from 'ai'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { Client } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { z } from 'zod'
 
 const app = express()
@@ -29,8 +29,7 @@ await mcpClient.connect(
     args: ['-y', '@mapbox/mcp-server'],
     env: {
       ...process.env,
-      MAPBOX_ACCESS_TOKEN:
-        process.env.VITE_YOUR_MAPBOX_ACCESS_TOKEN
+      MAPBOX_ACCESS_TOKEN: process.env.YOUR_MAPBOX_ACCESS_TOKEN
     }
   })
 )
@@ -43,22 +42,36 @@ console.log(`[MCP] Tools: ${mcpToolList.map((t) => t.name).join(', ')}`)
 
 // Convert MCP tools to AI SDK format (dynamicTool so they appear in the UI stream)
 const mapboxTools = Object.fromEntries(
-  mcpToolList.map((t) => [
-    t.name,
-    dynamicTool({
-      description: t.description ?? '',
-      parameters: jsonSchema(t.inputSchema),
-      execute: async (args) => {
-        const result = await mcpClient.callTool({
-          name: t.name,
-          arguments: args
-        })
-        return result.content
-          .map((c) => (c.type === 'text' ? c.text : JSON.stringify(c)))
-          .join('\n')
-      }
-    })
-  ])
+  mcpToolList
+    .filter((t) => t.name !== 'render_map_tool')
+    .map((t) => [
+      t.name,
+      dynamicTool({
+        description: t.description ?? '',
+        inputSchema: jsonSchema(t.inputSchema),
+        execute: async (args) => {
+          const result = await mcpClient.callTool({
+            name: t.name,
+            arguments:
+              t.name === 'directions_tool'
+                ? { ...args, geometries: 'geojson' }
+                : args
+          })
+
+          // Return JS object for direcitons calls
+          if (
+            t.name === 'directions_tool' &&
+            result.structuredContent &&
+            !result.isError
+          )
+            return result.structuredContent
+          // Else return string for other tools
+          return result.content
+            .map((c) => (c.type === 'text' ? c.text : JSON.stringify(c)))
+            .join('\n')
+        }
+      })
+    ])
 )
 
 // --- System prompt and tools ---
@@ -73,6 +86,10 @@ CRITICAL RULE — read this first: show_neighborhoods is the ONLY way your recom
 You have deep knowledge of all five boroughs — Manhattan, Brooklyn, Queens, the Bronx, and Staten Island — including their neighborhoods' characters, amenities, demographics, price ranges, transit access, dining scenes, nightlife, parks, and general atmosphere.
 
 When a user asks about specific amenities (grocery stores, gyms, cafes, parks, transit stations, etc.), use the Mapbox tools to look up real locations before making claims. search_and_geocode_tool is good for specific brands (e.g. "Whole Foods"), category_search_tool for generic types (e.g. "gym"). Always bias searches toward NYC using coordinates near 40.7128,-74.0060 or more specific if you know the coordinates for a neighborhood you are researching. ground_location_tool answers questions about what is near a location: neighborhood context, nearby POIs by category, and travel-time reachability and may be a good starting point for understanding a neighborhood's amenities.
+
+When a user asks about travel times between neighborhoods, points of interest or landmarks, use your search_and_geocode_tool to look up real coordinate locations and use the directions_tool to get routes and travel times distances. This will be picked up and rendered in the Map as directions_tool requests return structured data. If the user does not specify certain routing profiles, like driving, walking or cycling, default to making directions_tool requests with the "mapbox/driving-traffic" profile. 
+
+What's on the user's map comes from your own tool calls: the neighborhoods from every show_neighborhoods call, and the routes from your most recent directions_tool calls. When the user asks to clear or reset the map, call clear_map with "routes", "neighborhoods", or "all".
 
 Be specific and opinionated. Use neighborhood names exactly as they appear in NYC (e.g. "West Village", "Astoria", "Park Slope", "Fordham Heights").
 
@@ -100,7 +117,7 @@ const tools = {
   show_neighborhoods: tool({
     description:
       'Display recommended neighborhoods on the map as highlighted regions with info cards in the chat. This is the ONLY way recommendations become visible to the user — call it every time your response names specific neighborhoods, with the full, non-empty list.',
-    parameters: z.object({
+    inputSchema: z.object({
       neighborhoods: z
         .array(neighborhoodShape)
         .describe('Your recommended neighborhoods. Must not be empty.')
@@ -126,6 +143,16 @@ const tools = {
       )
       return 'Neighborhoods displayed on map.'
     }
+  }),
+  clear_map: tool({
+    description:
+      "Remove routes, neighborhoods, or both from the user's map. Use when the user asks to clear, reset, or start over with the map.",
+    inputSchema: z.object({
+      target: z
+        .enum(['all', 'routes', 'neighborhoods'])
+        .describe('What to remove from the map')
+    }),
+    execute: async ({ target }) => `Cleared ${target} from the map.`
   })
 }
 

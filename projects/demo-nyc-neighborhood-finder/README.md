@@ -24,7 +24,7 @@ Install dependencies at the top level of the monorepo:
 yarn
 ```
 
-Create a `.env` file in this directory (copy from `.env.sample`) with your Mapbox token and Anthropic API key:
+To use this project, create a `.env` file in this project's directory (`projects/demo-nyc-neighborhood-finder`) (copy from `.env.sample`) with your Mapbox token and Anthropic API key:
 
 ```
 VITE_MAPBOX_TOKEN=your_mapbox_access_token_here
