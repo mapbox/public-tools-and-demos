@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
+import RouteView from './RouteView'
 import type { RecommendedNeighborhood, RouteLine } from '../types'
 import { ROUTE_COLORS } from '../types'
 import './MapView.css'
@@ -309,23 +310,18 @@ export default function MapView({ recommendedNeighborhoods, hoveredNeighborhood,
   useEffect(() => {
     const source = mapRef.current?.getSource('routes') as mapboxgl.GeoJSONSource | undefined
 
-    const first = routes[0]
-    const endpoints = first ? 
-      [
-        { type: 'Feature', geometry: { type: 'Point', coordinates: first.geometry.coordinates[0] }, properties: { end: 'origin' } },
-         { type: 'Feature', geometry: { type: 'Point', coordinates: first.geometry.coordinates.at(-1)! }, properties: { end: 'destination' } }
-      ] : []
-
+  
     source?.setData({
       type: 'FeatureCollection',
-      features: [
-        ...routes.map((r) => ({ type: 'Feature', geometry: r.geometry, properties: { 
-          profile: r.profile,
-          duration: r.duration,
-          distance: r.distance 
-        }})),
-        ...endpoints
-      ]
+      features:  routes.flatMap((r) => {
+        const coords = r.geometry.coordinates
+        const props = { profile: r.profile, duration: r.duration, distance: r.distance }
+        return [
+          { type: 'Feature', geometry: r.geometry, properties: props },
+          { type: 'Feature', geometry: { type: 'Point', coordinates: coords[0] }, properties: { ...props, end: 'origin' } },
+          { type: 'Feature', geometry: { type: 'Point', coordinates: coords.at(-1)! }, properties: { ...props, end: 'destination' } }
+        ]
+      })
     })
 
   }, [routes])
@@ -338,5 +334,10 @@ export default function MapView({ recommendedNeighborhoods, hoveredNeighborhood,
     )
   }
 
-  return <div className="map-panel" ref={containerRef} />
+  return  (
+    <>
+      <RouteView routes={routes} />
+      <div className="map-panel" ref={containerRef} />
+    </>
+  )
 }
