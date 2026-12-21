@@ -5,7 +5,7 @@
 :root {
   --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
   font-family: var(--sans);
-  color-scheme: light dark;
+  color-scheme: light;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
