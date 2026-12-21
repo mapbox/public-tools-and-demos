@@ -24,10 +24,16 @@ Install dependencies at the top level of the monorepo:
 yarn
 ```
 
-Create a `.env` file in this directory (copy from `.env.sample`) with your Mapbox token and Anthropic API key:
+To use this project, there are 2 `.env` files needed.  
+1. The `.env` at the repo root which contains `YOUR_MAPBOX_ACCESS_TOKEN`
+2. a local `.env` file in this project's directory (`projects/demo-nyc-neighborhood-finder/.env`).  
+
+You need both because the Client side code of this Yarn workspace is bundled with Vite and it is configured to read the `.env` from the workspace root. This project contains server side code which uses Anthropic and Mapbox services and must use native NodeJS `process.env` to load CONSTANTS. 
+
+ To set up your server side `.env` file, duplicate & rename `projects/demo-nyc-neighborhood-finder/.env.sample` to `projects/demo-nyc-neighborhood-finder/.env` and update the file with your Mapbox token and Anthropic API keys.
 
 ```
-VITE_MAPBOX_TOKEN=your_mapbox_access_token_here
+YOUR_MAPBOX_ACCESS_TOKEN=your_mapbox_access_token_here
 ANTHROPIC_API_KEY=your_anthropic_api_key_here
 ```
 

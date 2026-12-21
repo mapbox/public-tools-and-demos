@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
-import type { RecommendedNeighborhood } from '../types'
+import RouteView from './RouteView'
+import type { RecommendedNeighborhood, RouteLine } from '../types'
+import { ROUTE_COLORS } from '../types'
 import './MapView.css'
 
 /** Compute centroid of a GeoJSON Polygon or MultiPolygon */
@@ -34,9 +36,10 @@ type Props = {
   boundsToFit: [[number, number], [number, number]] | null
   geojsonFeatures: Map<string, GeoJSON.Feature>
   onNeighborhoodClick: (name: string) => void
+  routes: RouteLine[]
 }
 
-export default function MapView({ recommendedNeighborhoods, hoveredNeighborhood, boundsToFit, geojsonFeatures, onNeighborhoodClick }: Props) {
+export default function MapView({ recommendedNeighborhoods, hoveredNeighborhood, boundsToFit, geojsonFeatures, onNeighborhoodClick, routes }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<mapboxgl.Map | null>(null)
   const mapLoadedRef = useRef(false)
@@ -63,6 +66,12 @@ export default function MapView({ recommendedNeighborhoods, hoveredNeighborhood,
         type: 'geojson',
         data: GEOJSON_URL,
         generateId: true,
+      })
+      
+      // Route source data is added in useEffect below
+      map.addSource('routes', {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] }
       })
 
       // Base fill — subtle for all neighborhoods
@@ -125,23 +134,75 @@ export default function MapView({ recommendedNeighborhoods, hoveredNeighborhood,
         },
       })
 
-      // Labels
+      // Neighborhood Labels
       map.addLayer({
         id: 'neighborhoods-labels',
         type: 'symbol',
         source: 'neighborhoods',
-        layout: {
+         layout: {
           'text-field': ['get', 'name'],
           'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
           'text-size': ['interpolate', ['linear'], ['zoom'], 10, 9, 14, 13],
-          'text-max-width': 8,
-        },
-        paint: {
+         'text-max-width': 8
+         },
+         paint: {
           'text-color': '#1e293b',
           'text-halo-color': '#fff',
           'text-halo-width': 1.5,
         },
       })
+
+
+      // Route Lines
+      map.addLayer({
+        id: 'routes-line',
+        type: 'line',
+        source: 'routes',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-width': 4,
+          'line-color':  ['match', ['get', 'profile'], ...Object.entries(ROUTE_COLORS).flat(), '#2563eb']
+        }
+      })
+
+      map.addLayer({
+        id: 'routes-endpoints',
+        type: 'circle',
+        source: 'routes',
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-radius': 6,
+          'circle-color': '#fff',
+          'circle-stroke-width': 3,
+          'circle-stroke-color': ['match', ['get', 'profile'], ...Object.entries(ROUTE_COLORS).flat(), '#2563eb']
+        }
+      })
+
+  
+
+      // // Routes labels
+      // map.addLayer({
+      //   id: 'routes-label',
+      //   type: 'symbol',
+      //   source: 'routes',
+      //   layout: {
+        
+      //     'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+      //     'text-field': [
+      //       'concat',
+      //       ['to-string', ['round', ['/', ['get', 'duration'], 60]]], ' min · ',
+      //       ['number-format', ['/', ['get', 'distance'], 1609.34], { 'max-fraction-digits': 1 }], ' mi'
+      //     ],
+      //     'symbol-placement': 'line',
+      //     'text-allow-overlap': true,
+      //     'text-ignore-placement': true,
+      //       'text-size': ['interpolate', ['linear'], ['zoom'], 10, 9, 14, 13],
+      //   },
+      //   paint: { 
+      //     'text-color': '#1e293b',
+      //     'text-halo-color': '#fff',
+      //     'text-halo-width': 1.5}
+      // })
 
       // Click recommended neighborhoods on map
       map.on('click', 'neighborhoods-recommended', (e) => {
@@ -245,6 +306,26 @@ export default function MapView({ recommendedNeighborhoods, hoveredNeighborhood,
     }
   }, [hoveredNeighborhood, recommendedNeighborhoods])
 
+  // Add routes as a source including an empty routes value - which means nothing is rendered on the map
+  useEffect(() => {
+    const source = mapRef.current?.getSource('routes') as mapboxgl.GeoJSONSource | undefined
+
+  
+    source?.setData({
+      type: 'FeatureCollection',
+      features:  routes.flatMap((r) => {
+        const coords = r.geometry.coordinates
+        const props = { profile: r.profile, duration: r.duration, distance: r.distance }
+        return [
+          { type: 'Feature', geometry: r.geometry, properties: props },
+          { type: 'Feature', geometry: { type: 'Point', coordinates: coords[0] }, properties: { ...props, end: 'origin' } },
+          { type: 'Feature', geometry: { type: 'Point', coordinates: coords.at(-1)! }, properties: { ...props, end: 'destination' } }
+        ]
+      })
+    })
+
+  }, [routes])
+
   if (!MAPBOX_TOKEN) {
     return (
       <div className="map-panel map-missing-token">
@@ -253,5 +334,10 @@ export default function MapView({ recommendedNeighborhoods, hoveredNeighborhood,
     )
   }
 
-  return <div className="map-panel" ref={containerRef} />
+  return  (
+    <>
+      <RouteView routes={routes} />
+      <div className="map-panel" ref={containerRef} />
+    </>
+  )
 }

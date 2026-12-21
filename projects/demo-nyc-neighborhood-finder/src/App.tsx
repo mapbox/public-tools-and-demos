@@ -6,8 +6,24 @@ import NeighborhoodProfile from './components/NeighborhoodProfile'
 import Toast from './components/Toast'
 import { useNeighborhoodData } from './hooks/useNeighborhoodData'
 import { NEIGHBORHOOD_COLORS } from './types'
-import type { RecommendedNeighborhood } from './types'
+import type { RecommendedNeighborhood, RouteLine } from './types'
+import type { UIMessage } from 'ai'
 import './App.css'
+
+// Index of the last message where the agent called clear_map for this target
+// (or for 'all'). The map only shows data from messages after it; -1 = never cleared.
+function lastClearIndex(
+  messages: UIMessage[],
+  target: 'routes' | 'neighborhoods'
+): number {
+  return messages.findLastIndex((msg) =>
+    msg.parts.some((p) => {
+      if (p.type !== 'tool-clear_map') return false
+      const cleared = (p as { input?: { target?: string } }).input?.target
+      return cleared === target || cleared === 'all'
+    })
+  )
+}
 
 function App() {
   const [hoveredNeighborhood, setHoveredNeighborhood] = useState<string | null>(
@@ -24,7 +40,7 @@ function App() {
     getBounds
   } = useNeighborhoodData()
   const { messages, sendMessage, status, error, clearError } = useChat({
-    api: '/api/chat'
+    experimental_throttle: 50
   })
   const isLoading = status === 'submitted' || status === 'streaming'
 
@@ -70,9 +86,11 @@ function App() {
   const { neighborhoodsByMessageId, recommendedNeighborhoods } = useMemo(() => {
     const byId = new Map<string, RecommendedNeighborhood[]>()
     const allSeen = new Map<string, RecommendedNeighborhood>()
+    const onMap = new Map<string, RecommendedNeighborhood>() // only those after the last clear
+    const clearIdx = lastClearIndex(messages, 'neighborhoods')
     let colorIdx = 0
 
-    for (const msg of messages) {
+    for (const [msgIdx, msg] of messages.entries()) {
       if (msg.role !== 'assistant') continue
       const invPart = msg.parts.find(
         (p) =>
@@ -122,17 +140,63 @@ function App() {
       })
 
       byId.set(msg.id, enriched)
+      if (msgIdx > clearIdx) enriched.forEach((n) => onMap.set(n.name, n))
     }
 
     return {
-      neighborhoodsByMessageId: byId,
-      recommendedNeighborhoods: Array.from(allSeen.values())
+      neighborhoodsByMessageId: byId, // chat cards keep their full history
+      recommendedNeighborhoods: Array.from(onMap.values())
     }
   }, [messages, neighborhoodIndex])
 
+  // Memoize routes
+  const routes = useMemo<RouteLine[]>(() => {
+    // 1. The most recent assistant message that called directions_tool
+    const afterClear = messages.slice(lastClearIndex(messages, 'routes') + 1)
+    const last = afterClear.findLast(
+      (msg) =>
+        msg.role === 'assistant' &&
+        msg.parts.some(
+          (p) => p.type === 'dynamic-tool' && p.toolName === 'directions_tool'
+        )
+    )
+    if (!last) return []
+
+    // 2. Turn each finished directions call in that message into a RouteLine
+    const routes: RouteLine[] = []
+    for (const part of last.parts) {
+      if (part.type !== 'dynamic-tool') continue
+      if (part.toolName !== 'directions_tool') continue
+      if (part.state !== 'output-available') continue // skip running or failed calls
+
+      // Dynamic tool parts are untyped (unknown), so describe the shape we expect
+      const input = part.input as { routing_profile?: string }
+      const output = part.output as {
+        routes?: {
+          geometry?: GeoJSON.LineString
+          duration: number
+          distance: number
+        }[]
+      }
+
+      const route = output?.routes?.[0] // Directions returns its best route first
+      if (!route?.geometry) continue // error, or oversized response with no line
+
+      routes.push({
+        id: part.toolCallId,
+        profile: input?.routing_profile ?? 'mapbox/driving-traffic',
+        geometry: route.geometry,
+        duration: route.duration,
+        distance: route.distance
+      })
+    }
+    return routes
+  }, [messages])
+
   // Only fit bounds to the most-recently-recommended set
   const boundsToFit = useMemo(() => {
-    const last = [...messages]
+    const last = messages
+      .slice(lastClearIndex(messages, 'neighborhoods') + 1)
       .reverse()
       .find(
         (msg) =>
@@ -190,6 +254,7 @@ function App() {
         boundsToFit={boundsToFit}
         geojsonFeatures={neighborhoodFeatures}
         onNeighborhoodClick={handleMapNeighborhoodClick}
+        routes={routes}
       />
       {profileNeighborhood && (
         <NeighborhoodProfile
